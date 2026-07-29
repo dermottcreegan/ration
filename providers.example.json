@@ -1,0 +1,45 @@
+{
+  "refresh_minutes": 5,
+  "providers": [
+    {
+      "id": "claude",
+      "display_name": "Claude",
+      "adapter": "claude_oauth",
+      "usage_endpoint": "https://api.anthropic.com/api/oauth/usage",
+      "credential_path": "~/.claude/.credentials.json",
+      "windows": ["5-hour", "weekly", "extra-usage"]
+    },
+    {
+      "id": "codex",
+      "display_name": "Codex",
+      "adapter": "codex_oauth",
+      "usage_endpoint": "https://chatgpt.com/backend-api/wham/usage",
+      "credential_path": "~/.codex/auth.json",
+      "windows": ["weekly"]
+    },
+    {
+      "id": "kimi",
+      "display_name": "Kimi",
+      "adapter": "kimi_oauth",
+      "usage_endpoint": "https://api.kimi.com/coding/v1/usages",
+      "credential_path": "~/.kimi-code/credentials/kimi-code.json",
+      "windows": ["5-hour", "weekly"]
+    },
+    {
+      "id": "minimax",
+      "display_name": "MiniMax",
+      "adapter": "minimax_oauth",
+      "usage_endpoint": "https://api.minimax.io/v1/token_plan/remains",
+      "credential_path": "~/.minimax/subscription.key",
+      "windows": ["5-hour"]
+    },
+    {
+      "id": "gemini",
+      "display_name": "Gemini",
+      "adapter": "gemini_oauth",
+      "usage_endpoint": "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+      "credential_path": "~/.gemini/credentials.json",
+      "windows": ["daily"]
+    }
+  ]
+}

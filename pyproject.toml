@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ration-dashboard"
+version = "0.1.0"
+description = "A fixed-height terminal dashboard for paid coding-plan quota windows."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "Dermott Creegan"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
+[project.urls]
+Homepage = "https://github.com/dermottcreegan/ration"
+Repository = "https://github.com/dermottcreegan/ration"
+Issues = "https://github.com/dermottcreegan/ration/issues"
+Changelog = "https://github.com/dermottcreegan/ration/releases"
+
+[project.scripts]
+ration = "ration_dashboard.__main__:main"
+
+[tool.setuptools]
+packages = ["ration_dashboard"]

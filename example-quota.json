@@ -1,0 +1,33 @@
+{
+  "refreshed_at": "example only",
+  "windows": [
+    {
+      "provider": "Claude",
+      "label": "weekly",
+      "used_percent": 58,
+      "resets_in": "Fri 01:59",
+      "source": "example"
+    },
+    {
+      "provider": "Codex",
+      "label": "session",
+      "used_percent": 18,
+      "resets_in": "1h 06m",
+      "source": "example"
+    },
+    {
+      "provider": "Kimi",
+      "label": "weekly",
+      "used_percent": 38,
+      "resets_in": "Thu 20:36",
+      "source": "example"
+    },
+    {
+      "provider": "MiniMax",
+      "label": "plan",
+      "used_percent": null,
+      "resets_in": null,
+      "source": "unavailable"
+    }
+  ]
+}
