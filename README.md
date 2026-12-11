@@ -64,6 +64,8 @@ bar height, pin the window **Always on Top** (`--always-on-top` or the **Pin**
 button / `t` key on Windows), and toggle light/dark themes. Pass `--browser` to
 open in a regular tab or `--no-open` to serve headless.
 
+![The ration ui window in the Compact HUD layout with Status Traffic colours, showing used bars and elapsed-time needles for seven providers](screenshot-ui.png)
+
 Python callers can pass `display="classic"`, `display="paired"`, or
 `display="lines"` to `render_frame`; omitting it keeps the paired view.
 All modes use the same quota data, cache, colour thresholds, and refresh behavior. The classic view
