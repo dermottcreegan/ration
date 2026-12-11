@@ -15,7 +15,9 @@ working if a provider changes its backend.
 | **Codex** (Codex CLI) | `codex_oauth` | `weekly` | `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` | Read-only |
 | **Kimi** (Kimi CLI) | `kimi_oauth` | `5-hour`, `weekly` | `~/.kimi-code/credentials/kimi-code.json` | `api.kimi.com/coding/v1/usages` | **Refreshes + rewrites** its own credential file |
 | **MiniMax** (Token Plan) | `minimax_oauth` | `5-hour` | `~/.minimax/subscription.key` | `api.minimax.io/v1/token_plan/remains` | Read-only (Subscription Key) |
-| **Gemini** (Gemini CLI) | `gemini_oauth` | `daily` | `~/.gemini/credentials.json` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` | **Refreshes + rewrites** its own credential file |
+| **Gemini** (Gemini / Antigravity) | `gemini_oauth` | `5-hour`, `weekly` | `~/.gemini/credentials.json` (plus Antigravity OS keyring fallback) | `daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` | **Refreshes + rewrites** file credentials; OS keyring is read-only |
+| **Grok** (Grok CLI) | `grok_oauth` | `weekly` | `~/.grok/auth.json` | `cli-chat-proxy.grok.com/v1/billing?format=credits` | **Refreshes + rewrites** its own credential file when expired |
+| **GrokBot** (Grok Bot desktop) | `grokbot_cache` | `weekly` | `~/AppData/Roaming/Grok Bot/sand-client-persistence` | Local persistence cache (no network) | Read-only (no credentials read) |
 
 ## Notes
 

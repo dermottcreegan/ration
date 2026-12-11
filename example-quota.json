@@ -5,22 +5,25 @@
       "provider": "Claude",
       "label": "weekly",
       "used_percent": 58,
-      "resets_in": "Fri 01:59",
-      "source": "example"
+      "resets_in": "4d 4h",
+      "source": "example",
+      "elapsed_percent": 40
     },
     {
       "provider": "Codex",
-      "label": "session",
+      "label": "5-hour",
       "used_percent": 18,
       "resets_in": "1h 06m",
-      "source": "example"
+      "source": "example",
+      "elapsed_percent": 78
     },
     {
       "provider": "Kimi",
       "label": "weekly",
       "used_percent": 38,
-      "resets_in": "Thu 20:36",
-      "source": "example"
+      "resets_in": "3d 12h",
+      "source": "example",
+      "elapsed_percent": 50
     },
     {
       "provider": "MiniMax",

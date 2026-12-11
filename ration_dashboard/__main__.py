@@ -9,8 +9,14 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
+from .api import (
+    UnknownModelError,
+    list_model_names,
+    query_model,
+    query_models,
+)
 from .cache import refresh_or_cache
 from .config import (
     DashboardConfig,
@@ -22,11 +28,19 @@ from .providers import (
     collect_claude_windows,
     collect_codex_windows,
     collect_gemini_windows,
+    collect_grok_windows,
+    collect_grokbot_windows,
     collect_kimi_windows,
     collect_minimax_windows,
 )
 from .render import QuotaWindow, render_frame
 from .terminal import refresh_sequence
+from .web import (
+    DEFAULT_UI_HOST,
+    SnapshotStore,
+    serve_ui,
+    snapshot_from_windows,
+)
 
 
 # Windows reports the registry timezone name (e.g. "GMT Daylight Time") rather
@@ -102,6 +116,10 @@ def collect_windows(
     minimax_collector: Callable[[Path], list[QuotaWindow]] = collect_minimax_windows,
     gemini_credentials: Path | None = None,
     gemini_collector: Callable[[Path], list[QuotaWindow]] = collect_gemini_windows,
+    grok_credentials: Path | None = None,
+    grok_collector: Callable[[Path], list[QuotaWindow]] = collect_grok_windows,
+    grokbot_cache: Path | None = None,
+    grokbot_collector: Callable[[Path], list[QuotaWindow]] = collect_grokbot_windows,
 ) -> list[QuotaWindow]:
     """Combine non-secret fixture feeds and explicit OAuth provider adapters."""
     windows: list[QuotaWindow] = []
@@ -129,6 +147,10 @@ def collect_windows(
             )
     if gemini_credentials is not None:
         windows.extend(_collect_adapter("Gemini", gemini_credentials, gemini_collector))
+    if grok_credentials is not None:
+        windows.extend(_collect_adapter("Grok", grok_credentials, grok_collector))
+    if grokbot_cache is not None:
+        windows.extend(_collect_adapter("GrokBot", grokbot_cache, grokbot_collector))
     return windows
 
 
@@ -165,6 +187,7 @@ def _configured_adapter_rows(
                     source=source_row.source,
                     used_dollars=source_row.used_dollars,
                     limit_dollars=source_row.limit_dollars,
+                    elapsed_percent=source_row.elapsed_percent,
                 )
             )
         else:
@@ -187,6 +210,8 @@ def _collect_provider_windows(
     minimax_collector: Callable[[Path], list[QuotaWindow]],
     kimi_collector: Callable[[Path], list[QuotaWindow]],
     gemini_collector: Callable[[Path], list[QuotaWindow]] = collect_gemini_windows,
+    grok_collector: Callable[[Path], list[QuotaWindow]] = collect_grok_windows,
+    grokbot_collector: Callable[[Path], list[QuotaWindow]] = collect_grokbot_windows,
 ) -> list[QuotaWindow]:
     """Try one provider; on failure return its configured windows as unavailable
     so one rate-limited or unreachable upstream cannot block the rest of the
@@ -205,6 +230,10 @@ def _collect_provider_windows(
             return _configured_adapter_rows(provider, kimi_collector)
         if provider.adapter == "gemini_oauth":
             return _configured_adapter_rows(provider, gemini_collector)
+        if provider.adapter == "grok_oauth":
+            return _configured_adapter_rows(provider, grok_collector)
+        if provider.adapter == "grokbot_cache":
+            return _configured_adapter_rows(provider, grokbot_collector)
         return [
             QuotaWindow(
                 provider=provider.display_name,
@@ -235,14 +264,17 @@ def collect_configured_windows(
     minimax_collector: Callable[[Path], list[QuotaWindow]] = collect_minimax_windows,
     kimi_collector: Callable[[Path], list[QuotaWindow]] = collect_kimi_windows,
     gemini_collector: Callable[[Path], list[QuotaWindow]] = collect_gemini_windows,
+    grok_collector: Callable[[Path], list[QuotaWindow]] = collect_grok_windows,
+    grokbot_collector: Callable[[Path], list[QuotaWindow]] = collect_grokbot_windows,
 ) -> list[QuotaWindow]:
     """Collect configured sources with per-provider isolation.
 
     A transient failure on any single provider (e.g., a 429 on Claude) is
     captured as ``unavailable`` rows for *that* provider only — Codex, MiniMax,
-    Kimi, and Gemini continue refreshing normally. When every provider fails,
-    the cache layer (``refresh_or_cache``) detects the all-unknown result and
-    falls back to the last-known-good snapshot instead of overwriting it.
+    Kimi, Gemini, Grok, and GrokBot continue refreshing normally. When every
+    provider fails, the cache layer (``refresh_or_cache``) detects the
+    all-unknown result and falls back to the last-known-good snapshot instead
+    of overwriting it.
     """
     windows: list[QuotaWindow] = []
     for provider in config.providers:
@@ -254,6 +286,8 @@ def collect_configured_windows(
                 minimax_collector,
                 kimi_collector,
                 gemini_collector,
+                grok_collector,
+                grokbot_collector,
             )
         )
     return windows
@@ -283,6 +317,7 @@ def _minimax_configured_rows(
                     source=source_row.source,
                     used_dollars=source_row.used_dollars,
                     limit_dollars=source_row.limit_dollars,
+                    elapsed_percent=source_row.elapsed_percent,
                 )
             )
         else:
@@ -298,7 +333,216 @@ def _minimax_configured_rows(
     return rows
 
 
+def _query_parser() -> argparse.ArgumentParser:
+    """Build the ``ration query`` parser.
+
+    Kept separate from ``main``'s parser: the dashboard takes flat flags and
+    has no subcommands, and threading a subparser through it would change
+    how every existing invocation is parsed. ``main`` dispatches to this
+    parser only when ``query`` is the first argument.
+    """
+    parser = argparse.ArgumentParser(
+        prog="ration query",
+        description="Query configured model quota usage and emit JSON.",
+    )
+    parser.add_argument(
+        "name",
+        nargs="?",
+        help="Model id or display name to query. Omit to return every model.",
+    )
+    parser.add_argument(
+        "--providers-config",
+        type=Path,
+        required=True,
+        help="Provider entries, display metadata, and credential references JSON.",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=default_cache_path(),
+        help="Credential-free last-known-good snapshot path.",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List configured model names only; performs no network access.",
+    )
+    parser.add_argument(
+        "--indent",
+        type=int,
+        default=2,
+        help="JSON indentation; use 0 for a single compact line.",
+    )
+    return parser
+
+
+def run_query(argv: list[str], stdout: Any = None, stderr: Any = None) -> int:
+    """Execute ``ration query`` and write a JSON document to stdout.
+
+    Exit codes: ``0`` on success, ``2`` for an unknown model name (argparse's
+    own usage-error code, so callers can treat "bad input" uniformly).
+    """
+    out = stdout if stdout is not None else sys.stdout
+    err = stderr if stderr is not None else sys.stderr
+    args = _query_parser().parse_args(argv)
+
+    config = load_dashboard_config(args.providers_config)
+    indent = args.indent if args.indent > 0 else None
+
+    # ``--list`` answers from configuration alone: no credentials are read
+    # and no upstream is contacted, so it stays fast and always succeeds.
+    if args.list:
+        payload: dict[str, Any] = {"models": list_model_names(config)}
+        out.write(json.dumps(payload, indent=indent) + "\n")
+        return 0
+
+    refresher: Callable[[], list[QuotaWindow]] = lambda: collect_configured_windows(config)
+    refreshed_at = _format_refresh_time()
+
+    if args.name is None:
+        snapshot = query_models(config, args.cache, refresher, refreshed_at)
+        out.write(json.dumps(snapshot.to_dict(), indent=indent) + "\n")
+        return 0
+
+    try:
+        model, snapshot = query_model(
+            args.name, config, args.cache, refresher, refreshed_at
+        )
+    except UnknownModelError as error:
+        err.write(f"{error}\n")
+        return 2
+
+    payload = {
+        "refreshed_at": snapshot.refreshed_at,
+        "stale": snapshot.stale,
+        "model": model.to_dict(),
+    }
+    out.write(json.dumps(payload, indent=indent) + "\n")
+    return 0
+
+
+def _ui_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ration ui",
+        description="Launch the local visual Ration quota dashboard in an app window or browser.",
+    )
+    parser.add_argument(
+        "--providers-config",
+        type=Path,
+        help="Provider entries, display metadata, credential references, and refresh frequency JSON.",
+    )
+    parser.add_argument(
+        "--fixture",
+        type=Path,
+        action="append",
+        default=[],
+        help="Quota JSON file; may be repeated to combine providers without live credentials.",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=default_cache_path(),
+        help="Credential-free last-known-good snapshot path.",
+    )
+    parser.add_argument(
+        "--refresh-seconds",
+        type=float,
+        help="Seconds between automatic provider refreshes (defaults to config refresh_minutes or 180s).",
+    )
+    parser.add_argument(
+        "--host",
+        default=DEFAULT_UI_HOST,
+        help=f"Local bind host (default: {DEFAULT_UI_HOST}).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Local bind port (default: 8765, falling back to a free port if busy).",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Serve locally without automatically opening a window.",
+    )
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="Open in a normal browser tab instead of a standalone app window.",
+    )
+    parser.add_argument(
+        "--always-on-top",
+        action="store_true",
+        help="Pin the dashboard window above other windows on Windows.",
+    )
+    return parser
+
+
+def run_ui(argv: list[str], stdout: Any = None) -> int:
+    """Execute ``ration ui`` and serve the interactive local visual dashboard."""
+    parser = _ui_parser()
+    args = parser.parse_args(argv)
+
+    if args.providers_config is None and not args.fixture:
+        parser.error("choose --providers-config or at least one --fixture")
+    if args.providers_config is not None and args.fixture:
+        parser.error("--providers-config cannot be combined with --fixture")
+    if args.refresh_seconds is not None and args.refresh_seconds <= 0:
+        parser.error("--refresh-seconds must be positive")
+    if args.port is not None and not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
+
+    if args.providers_config is not None:
+        config = load_dashboard_config(args.providers_config)
+        refresh_seconds = (
+            args.refresh_seconds
+            if args.refresh_seconds is not None
+            else float(config.refresh_minutes * 60)
+        )
+        refresher: Callable[[], list[QuotaWindow]] = lambda: collect_configured_windows(
+            config
+        )
+        fetcher = lambda: query_models(
+            config,
+            args.cache,
+            refresher,
+            _format_refresh_time(),
+        )
+    else:
+        refresh_seconds = (
+            args.refresh_seconds if args.refresh_seconds is not None else 180.0
+        )
+
+        def _fixture_fetcher():
+            resolved_at, windows, stale = refresh_or_cache(
+                args.cache,
+                refresher=lambda: collect_windows(fixture_paths=args.fixture),
+                refreshed_at=_format_refresh_time(),
+            )
+            return snapshot_from_windows(windows, resolved_at, stale)
+
+        fetcher = _fixture_fetcher
+
+    store = SnapshotStore(fetcher=fetcher, refresh_seconds=refresh_seconds)
+    return serve_ui(
+        store,
+        host=args.host,
+        port=args.port,
+        open_window=not args.no_open,
+        app_mode=not args.browser,
+        always_on_top=args.always_on_top,
+        stdout=stdout,
+    )
+
+
 def main() -> int:
+    # Dispatch subcommand surfaces before the dashboard parser sees argv,
+    # so the terminal dashboard's flat-flag interface is untouched.
+    if len(sys.argv) > 1 and sys.argv[1] == "query":
+        return run_query(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "ui":
+        return run_ui(sys.argv[2:])
+
     parser = argparse.ArgumentParser(
         description="Render a fixed-height local subscription quota frame."
     )
@@ -370,6 +614,28 @@ def main() -> int:
         help="Local Gemini OAuth credentials path (refreshed in place when expired).",
     )
     parser.add_argument(
+        "--grok",
+        action="store_true",
+        help="Opt in to the experimental local Grok CLI OIDC adapter.",
+    )
+    parser.add_argument(
+        "--grok-credentials",
+        type=Path,
+        default=Path.home() / ".grok" / "auth.json",
+        help="Local Grok CLI OIDC credentials path (refreshed in place when expired).",
+    )
+    parser.add_argument(
+        "--grokbot",
+        action="store_true",
+        help="Opt in to the experimental local Grok Bot weekly-usage cache adapter.",
+    )
+    parser.add_argument(
+        "--grokbot-cache",
+        type=Path,
+        default=Path.home() / "AppData" / "Roaming" / "Grok Bot" / "sand-client-persistence",
+        help="Local Grok Bot persistence directory or weekly-usage cache file (read only).",
+    )
+    parser.add_argument(
         "--cache",
         type=Path,
         default=default_cache_path(),
@@ -380,14 +646,20 @@ def main() -> int:
     parser.add_argument("--refresh-seconds", type=float)
     parser.add_argument("--iterations", type=int)
     parser.add_argument("--no-colour", action="store_true")
+    parser.add_argument(
+        "--display",
+        choices=("classic", "paired", "lines"),
+        default="paired",
+        help="Display classic hash bars, paired solid bars, or paired line meters (default: paired).",
+    )
     args = parser.parse_args()
 
-    if not args.fixture and not args.claude and not args.codex and not args.kimi and not args.minimax and not args.gemini and args.providers_config is None:
+    if not args.fixture and not args.claude and not args.codex and not args.kimi and not args.minimax and not args.gemini and not args.grok and not args.grokbot and args.providers_config is None:
         parser.error(
             "choose --providers-config, a --fixture, or an opt-in provider adapter"
         )
-    if args.providers_config is not None and (args.fixture or args.claude or args.codex or args.kimi or args.minimax or args.gemini):
-        parser.error("--providers-config cannot be combined with --fixture, --claude, --codex, --kimi, --minimax, or --gemini")
+    if args.providers_config is not None and (args.fixture or args.claude or args.codex or args.kimi or args.minimax or args.gemini or args.grok or args.grokbot):
+        parser.error("--providers-config cannot be combined with --fixture, --claude, --codex, --kimi, --minimax, --gemini, --grok, or --grokbot")
     if args.refresh_seconds is not None and args.refresh_seconds < 0:
         parser.error("--refresh-seconds cannot be negative")
     if args.iterations is not None and args.iterations < 1:
@@ -418,6 +690,8 @@ def main() -> int:
             kimi_credentials=args.kimi_credentials if args.kimi else None,
             minimax_key=args.minimax_key if args.minimax else None,
             gemini_credentials=args.gemini_credentials if args.gemini else None,
+            grok_credentials=args.grok_credentials if args.grok else None,
+            grokbot_cache=args.grokbot_cache if args.grokbot else None,
         )
 
     watch = args.watch
@@ -444,6 +718,7 @@ def main() -> int:
                     windows=windows,
                     refreshed_at=refreshed_at,
                     colour=not args.no_colour,
+                    display=args.display,
                 )
                 if watch:
                     sys.stdout.write(refresh_sequence(frame))

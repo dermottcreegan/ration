@@ -11,7 +11,7 @@ class CacheTests(unittest.TestCase):
     def test_round_trip_preserves_quota_rows_and_timestamp_only(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cache.json"
-            original = [QuotaWindow("Claude", "weekly", 58, "1d 2h", "claude_oauth")]
+            original = [QuotaWindow("Claude", "weekly", 58, "1d 2h", "claude_oauth", elapsed_percent=72.5)]
 
             save_cache(path, refreshed_at="20:42:16 BST", windows=original)
             refreshed_at, restored = load_cache(path)
@@ -64,6 +64,7 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(restored[0].provider, "Claude")
         self.assertIsNone(restored[0].used_dollars)
         self.assertIsNone(restored[0].limit_dollars)
+        self.assertIsNone(restored[0].elapsed_percent)
 
 
     def test_returns_unknown_status_when_refresh_fails_without_cache(self):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,9 @@ class QuotaWindow:
     # refresh (e.g. Claude was rate-limited this cycle). The renderer uses it
     # to append ``(cached HH:MM)`` so the operator can see how old the data is.
     cached_at: str | None = None
+    # Elapsed share of the quota period at the same instant as the usage reading.
+    # None when the provider supplies no reliable reset or window duration.
+    elapsed_percent: float | None = None
 
 
 # Session-column display overrides. The lookup key is the canonical (lowercase,
@@ -41,39 +45,47 @@ def _session_label(label: str) -> str:
     return _SESSION_LABEL_OVERRIDES.get(label.lower(), label)
 
 
-def _bar(used_percent: int | None, segments: int = 10) -> str:
-    if used_percent is None:
-        return "[" + ("?" * segments) + "]"
-    used = max(0, min(100, used_percent))
-    filled = round(used * segments / 100)
-    return "[" + ("#" * filled) + ("." * (segments - filled)) + "]"
+def _bar(percent: float | None, segments: int = 10, display: str = "paired") -> str:
+    """Render solid fractional cells, classic hashes, or horizontal lines."""
+    if percent is None or not math.isfinite(percent):
+        return "?" * segments if display == "lines" else "[" + ("?" * segments) + "]"
+    if display in ("classic", "lines"):
+        filled = round(max(0, min(100, percent)) * segments / 100)
+        if display == "lines":
+            return "▂" * filled + "▁" * (segments - filled)
+        return "[" + "#" * filled + "." * (segments - filled) + "]"
+    eighths = round(max(0, min(100, percent)) * segments * 8 / 100)
+    filled, fraction = divmod(eighths, 8)
+    partial = " ▏▎▍▌▋▊▉"[fraction] if fraction else ""
+    return "[" + "█" * filled + partial + " " * (segments - filled - bool(fraction)) + "]"
 
 
-def _colour_bar(bar: str, used_percent: int | None, colour: bool) -> str:
+def _colour_bar(
+    bar: str, used_percent: float | None, colour: bool, time: bool = False,
+) -> str:
     if not colour:
         return bar
     if used_percent is None:
         code = 90
+    elif time:
+        code = 36
     elif used_percent < 50:
         code = 32
     elif used_percent < 80:
         code = 33
     else:
         code = 31
-    return f"\x1b[{code}m{bar}\x1b[0m"
+    # Explicit RGB keeps line-meter colours independent of dim ANSI palettes.
+    palette = {32: "38;2;0;230;118", 33: "38;2;255;183;77", 31: "38;2;255;92;108"}
+    colour_code = palette[code] if "▂" in bar and not time else str(code)
+    if "▁" in bar:
+        filled, _, rest = bar.partition("▁")
+        return f"\x1b[{colour_code}m{filled}\x1b[0m\x1b[90m▁{rest}\x1b[0m"
+    return f"\x1b[{colour_code}m{bar}\x1b[0m"
 
 
 def _format_usage(window: QuotaWindow) -> tuple[str, int | None]:
-    """Build the ``usage`` cell text and return the percent the bar should show.
-
-    Percent-format rows render as ``X% used  Y% left`` (18 chars).
-    Paid-overage buckets (``extra_usage`` on Claude) ship dollar figures; we
-    render ``$used of $limit`` and pad the text to the same 18-char width
-    so the reset value underneath starts at the same column as percent-format
-    rows — dollar rows no longer drift past the right margin. The bar still
-    tracks the rounded ``used / limit`` percent so colour thresholds stay
-    meaningful.
-    """
+    """Return usage text and the percentage shown by the solid bar."""
     used_dollars = window.used_dollars
     limit_dollars = window.limit_dollars
     if (
@@ -81,19 +93,13 @@ def _format_usage(window: QuotaWindow) -> tuple[str, int | None]:
         and isinstance(limit_dollars, (int, float))
         and limit_dollars > 0
     ):
-        remaining = max(0.0, float(limit_dollars) - float(used_dollars))
         bar_percent = round(float(used_dollars) * 100 / float(limit_dollars))
         text = f"${used_dollars:.2f} of ${limit_dollars:.2f}"
-        return text.ljust(18), bar_percent
+        return text, bar_percent
     if window.used_percent is not None:
         text = f"{window.used_percent}% used  {100 - window.used_percent}% left"
-        # Pad to the same 18-char width as the dollar cell so the reset
-        # value to the right lands in the same column regardless of digit
-        # count (e.g. "3% used  97% left" is 17 chars, "100% used  0% left"
-        # is 18). Without the pad, single-digit rows would drift one
-        # column left of the rest.
-        return text.ljust(18), window.used_percent
-    return "unknown used  unknown left".ljust(18), None
+        return text, window.used_percent
+    return "unknown used  unknown left", None
 
 
 def _format_reset(window: QuotaWindow) -> str:
@@ -122,37 +128,23 @@ def render_frame(
     windows: list[QuotaWindow],
     refreshed_at: str,
     colour: bool = False,
+    display: str = "paired",
 ) -> str:
-    """Render the dashboard frame.
+    """Render classic single rows or paired usage/time bars per quota.
 
-    The output is the natural reading order: header, blank, one line
-    per provider row with a single blank between providers, blank,
-    ``Last Refresh``. The total line count is whatever the data needs.
-    If the pane is too small for that, the terminal clips the overflow.
-
-    The session column is sized to fit the longest override
-    ("Sonnet Wkly" / "Extra Usage" = 11 chars) plus a 2-char trailing
-    gutter so the longest label never butts against the bar (total
-    width 13). The header mirrors the data-row format exactly.
-
-    The ``Usage`` header sits directly above ``[`` of the bar; the
-    ``Reset`` header sits directly above the start of the reset value
-    (``4h 22m`` etc.) so each header label is flush with the column
-    it labels.
+    Usage and elapsed time are readings from the same snapshot. A longer
+    usage bar means consumption is ahead of a uniform quota-period schedule.
+    Unknown timing never implies zero elapsed time.
     """
-    # Two extra chars of trailing gutter on the session column so labels
-    # at the column's edge (e.g. "Extra Usage") never touch the bar.
+    if display not in ("classic", "paired", "lines"):
+        raise ValueError("display must be 'classic', 'paired', or 'lines'")
+    classic = display == "classic"
     session_width = max(
-        9,
-        max((len(text) for text in _SESSION_LABEL_OVERRIDES.values()), default=9)
-        + 2,
+        13, max((len(_session_label(w.label)) + 2 for w in windows), default=13)
     )
-    # ``Usage`` aligns with the bar (column 24). ``Reset`` is positioned
-    # so its first letter lines up with the start of the reset value
-    # underneath, which sits 1 space after the 12-char bar + 1 space +
-    # 18-char percent-format usage + 3-space separator = column 58.
-    # 24 (Usage start) + 5 (Usage) + 29 spaces = column 58 for ``Reset``.
-    header = f"{'Provider':<10}{'Session':<{session_width}}Usage{' ' * 29}Reset"
+    header = f"{'Provider':<10}{'Session':<{session_width}}{'Metric':<8}Progress / remaining"
+    if classic:
+        header = f"{'Provider':<10}{'Session':<{session_width}}Usage{' ' * 29}Reset"
     last_refresh = f"Last Refresh: {refreshed_at}"
 
     # Group consecutive windows by provider, preserving input order.
@@ -170,7 +162,7 @@ def render_frame(
     if current_block:
         grouped.append(current_block)
 
-    # Render: header, blank, data (one blank between blocks), blank, footer.
+    # Keep grouping, status, and refresh metadata identical in both modes.
     lines = [header, ""]
     for block_index, block in enumerate(grouped):
         if block_index > 0:
@@ -179,9 +171,33 @@ def render_frame(
             provider_label = window.provider if index == 0 else ""
             usage, bar_percent = _format_usage(window)
             reset = _format_reset(window)
-            bar = _colour_bar(_bar(bar_percent), bar_percent, colour)
+            bar = _colour_bar(_bar(bar_percent, display=display), bar_percent, colour)
+            prefix = f"{provider_label:<10}{_session_label(window.label):<{session_width}}"
+            if classic:
+                lines.append(f"{prefix}{bar} {usage:<18}   {reset}")
+                continue
+            lines.append(f"{prefix}{'Used':<8}{bar} {usage}")
+            elapsed = window.elapsed_percent
+            if elapsed is not None and not math.isfinite(elapsed):
+                elapsed = None
+            if elapsed is not None:
+                elapsed = max(0, min(100, elapsed))
+            time_bar = _colour_bar(
+                _bar(elapsed, display=display), elapsed, colour, time=True,
+            )
+            time_text = "time unknown" if elapsed is None else f"{elapsed:.0f}% elapsed"
+            remaining, marker, cached = reset.partition("  (cached ")
+            if remaining != "n/a":
+                suffix = " left" if remaining != "source unavailable" else ""
+                time_text += f"; {remaining}{suffix}"
+            if elapsed is not None and bar_percent is not None:
+                delta = round(bar_percent - elapsed)
+                pace = "on pace" if delta == 0 else f"{abs(delta)}pp {'ahead' if delta > 0 else 'behind'}"
+                time_text += f"; {pace}"
+            if marker:
+                time_text += marker + cached
             lines.append(
-                f"{provider_label:<10}{_session_label(window.label):<{session_width}}{bar} {usage}   {reset}"
+                f"{'':<{10 + session_width}}{'Elapsed':<8}{time_bar} {time_text}"
             )
     lines += ["", last_refresh]
 

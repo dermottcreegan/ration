@@ -37,9 +37,24 @@
       "id": "gemini",
       "display_name": "Gemini",
       "adapter": "gemini_oauth",
-      "usage_endpoint": "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+      "usage_endpoint": "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
       "credential_path": "~/.gemini/credentials.json",
-      "windows": ["daily"]
+      "windows": ["5-hour", "weekly"]
+    },
+    {
+      "id": "grok",
+      "display_name": "Grok",
+      "adapter": "grok_oauth",
+      "usage_endpoint": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+      "credential_path": "~/.grok/auth.json",
+      "windows": ["weekly"]
+    },
+    {
+      "id": "grokbot",
+      "display_name": "GrokBot",
+      "adapter": "grokbot_cache",
+      "credential_path": "~/AppData/Roaming/Grok Bot/sand-client-persistence",
+      "windows": ["weekly"]
     }
   ]
 }

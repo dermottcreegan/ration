@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ration — Quota Dashboard</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --surface: #141820;
+      --surface-subtle: #10131a;
+      --border: #232936;
+      --border-strong: #323a4c;
+      --fg: #eef2f8;
+      --muted: #8b95a7;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #f87171;
+      --elapsed: #38bdf8;
+      --cool-rem: #253244;
+      --status-rem: #283241;
+      --bar-radius: 6px;
+      --needle-shadow: #141820;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", Consolas, monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #dfe5ee;
+      --border-strong: #c6d0df;
+      --fg: #0f172a;
+      --muted: #526074;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #dc2626;
+      --elapsed: #0284c7;
+      --cool-rem: #cbd5e1;
+      --status-rem: #d1d9e6;
+      --needle-shadow: #ffffff;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::selection {
+      background: rgba(59, 130, 246, 0.28);
+    }
+
+    .shell {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 20px 24px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+    }
+
+    .topbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--success);
+      flex-shrink: 0;
+    }
+
+    .status-dot.partial { background: var(--warning); }
+    .status-dot.error { background: var(--error); }
+    .status-dot.loading { background: var(--primary); }
+
+    .action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 150ms ease, background-color 150ms ease, opacity 150ms ease;
+    }
+
+    .action-btn:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
+    }
+
+    .action-btn.pinned {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .action-btn.pinned:hover:not(:disabled) {
+      background: var(--primary);
+      border-color: var(--primary);
+      opacity: 0.92;
+    }
+
+    .action-btn.pinned .kbd {
+      color: var(--primary-fg);
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+
+    .action-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .action-btn:focus-visible,
+    .seg-btn:focus-visible,
+    input[type="range"]:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      padding: 1px 4px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    /* Controls toolbar (flat — no nested card boxes) */
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .control-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--fg);
+    }
+
+    .seg-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .slider-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .slider-label input[type="range"] {
+      width: 128px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .slider-val {
+      font-family: var(--font-mono);
+      color: var(--fg);
+      min-width: 34px;
+    }
+
+    .refresh-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Error alert */
+    .error-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      border: 1px solid rgba(248, 113, 113, 0.4);
+      background: rgba(248, 113, 113, 0.08);
+      color: var(--fg);
+      font-size: 12px;
+    }
+
+    .error-banner.visible {
+      display: flex;
+    }
+
+    /* Main panel */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch-sample {
+      width: 12px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .swatch-sample.used { background: var(--fg); opacity: 0.85; }
+    .swatch-sample.rem { background: var(--fg); opacity: 0.25; }
+
+    .needle-sample {
+      width: 2px;
+      height: 13px;
+      background: var(--fg);
+      display: inline-block;
+    }
+
+    /* Provider groups */
+    .rows-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .provider-block {
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .provider-block + .provider-block {
+      border-top: 1px solid var(--border);
+    }
+
+    .provider-block.hud {
+      padding: 9px 16px;
+      gap: 8px;
+    }
+
+    .win-row {
+      display: grid;
+      grid-template-columns: minmax(150px, 2.5fr) minmax(200px, 5fr) minmax(210px, 3.8fr);
+      align-items: center;
+      gap: 16px;
+    }
+
+    .win-row.hud {
+      grid-template-columns: minmax(145px, 2.6fr) minmax(160px, 6fr) minmax(110px, 2fr);
+      gap: 12px;
+    }
+
+    .win-id {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .provider-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    .provider-spacer {
+      width: 10px;
+      flex-shrink: 0;
+    }
+
+    .provider-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .win-row.hud .provider-name {
+      font-size: 12px;
+    }
+
+    .win-label {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Bars */
+    .bar-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bar-track {
+      position: relative;
+      display: flex;
+      width: 100%;
+      overflow: visible;
+      border-radius: var(--bar-radius);
+      transition: height 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .bar-fill-wrap {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      border-radius: var(--bar-radius);
+    }
+
+    .bar-used,
+    .bar-rem {
+      height: 100%;
+      transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1),
+                  background-color 180ms ease;
+    }
+
+    .bar-seam {
+      width: 2px;
+      height: 100%;
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .bar-unknown {
+      width: 100%;
+      height: 100%;
+      border-radius: var(--bar-radius);
+      background: rgba(139, 149, 167, 0.08);
+      border: 1.5px dashed rgba(139, 149, 167, 0.45);
+    }
+
+    .pace-needle {
+      position: absolute;
+      top: -4px;
+      bottom: -4px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--fg);
+      box-shadow: 0 0 0 1.5px var(--needle-shadow);
+      transform: translateX(-50%);
+      pointer-events: none;
+      transition: left 220ms cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 2;
+    }
+
+    .pace-needle::before {
+      content: "";
+      position: absolute;
+      top: -4px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
+      border-top: 4px solid var(--fg);
+    }
+
+    .elapsed-track {
+      position: relative;
+      display: flex;
+      width: 100%;
+      overflow: hidden;
+      border-radius: 4px;
+      background: rgba(139, 149, 167, 0.16);
+      transition: height 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .elapsed-fill {
+      height: 100%;
+      background: var(--elapsed);
+      transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Metrics column */
+    .win-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px 10px;
+      font-size: 12px;
+      text-align: right;
+    }
+
+    .usage-pair {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .usage-primary {
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .usage-secondary {
+      color: var(--muted);
+    }
+
+    .pace-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .pace-chip.behind {
+      color: var(--success);
+      border-color: rgba(34, 197, 94, 0.35);
+      background: rgba(34, 197, 94, 0.1);
+    }
+
+    .pace-chip.ahead {
+      color: var(--warning);
+      border-color: rgba(245, 158, 11, 0.35);
+      background: rgba(245, 158, 11, 0.1);
+    }
+
+    .pace-chip.ahead-high {
+      color: var(--error);
+      border-color: rgba(248, 113, 113, 0.4);
+      background: rgba(248, 113, 113, 0.1);
+    }
+
+    .pace-chip.even {
+      color: var(--muted);
+      background: var(--surface-subtle);
+    }
+
+    .meta-text {
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Swatch key */
+    .palette-key {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 2px;
+    }
+
+    .palette-key-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .palette-key h2 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .palette-key-hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 12px;
+    }
+
+    .swatch-item {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .swatch-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .swatch-bar {
+      display: flex;
+      height: 11px;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .swatch-seam {
+      width: 2px;
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    /* Loading skeleton & empty state */
+    .skeleton-block {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .skeleton-bar {
+      height: 18px;
+      border-radius: 6px;
+      background: var(--border);
+      opacity: 0.45;
+    }
+
+    .empty-state {
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 720px) {
+      .shell {
+        padding: 14px 14px 22px;
+      }
+
+      .win-row {
+        grid-template-columns: 1fr;
+        gap: 11px;
+      }
+
+      .win-row.hud {
+        grid-template-columns: minmax(110px, 3fr) minmax(100px, 5fr) auto;
+        gap: 8px;
+      }
+
+      .win-metrics {
+        justify-content: space-between;
+        text-align: left;
+      }
+
+      .provider-spacer {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+
+    <header class="topbar">
+      <div class="brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="5" rx="2" fill="#e86a33" />
+          <rect x="2" y="11" width="13" height="5" rx="2" fill="#6366f1" />
+          <rect x="16.5" y="11" width="5.5" height="5" rx="2" fill="#10b981" />
+          <rect x="2" y="18" width="9" height="3" rx="1.5" fill="#38bdf8" />
+        </svg>
+        <h1>Ration</h1>
+      </div>
+
+      <div class="topbar-right">
+        <span class="status-pill" id="status-pill">
+          <span class="status-dot loading" id="status-dot"></span>
+          <span id="status-text">Loading snapshot...</span>
+        </span>
+        <button type="button" class="action-btn" id="btn-refresh" title="Refresh providers now (shortcut: r)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+          <span id="refresh-label">Refresh</span>
+          <span class="kbd">r</span>
+        </button>
+        <button type="button" class="action-btn" id="btn-pin" style="display:none" aria-pressed="false" title="Keep window always on top (shortcut: t)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 17v5" />
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+          </svg>
+          <span id="pin-label">Pin</span>
+          <span class="kbd">t</span>
+        </button>
+        <button type="button" class="action-btn" id="btn-theme" title="Switch light or dark theme">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+          <span id="theme-label">Light</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="controls" aria-label="Display controls">
+      <div class="controls-row">
+        <div class="control-group">
+          <span class="control-label">Layout</span>
+          <div class="seg-group" role="group" aria-label="Layout mode">
+            <button type="button" class="seg-btn" data-layout="combined">Combined + Needle</button>
+            <button type="button" class="seg-btn" data-layout="paired">Stacked Dual Bars</button>
+            <button type="button" class="seg-btn" data-layout="hud">Compact HUD</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">Colours</span>
+          <div class="seg-group" role="group" aria-label="Colour mode">
+            <button type="button" class="seg-btn" data-palette="dual">Provider Dual-Tone</button>
+            <button type="button" class="seg-btn" data-palette="used-cool">Brand + Cool Left</button>
+            <button type="button" class="seg-btn" data-palette="status">Status Traffic</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <label class="slider-label">
+          <span>Bar height</span>
+          <input id="thickness" type="range" min="10" max="28" step="2" value="18" />
+          <span id="thickness-val" class="slider-val">18px</span>
+        </label>
+        <span class="refresh-meta" id="next-refresh">Auto-refresh ready</span>
+      </div>
+    </section>
+
+    <div class="error-banner" id="error-banner" role="alert">
+      <span id="error-text">Could not reach local Ration server.</span>
+      <button type="button" class="action-btn" id="btn-retry">Retry</button>
+    </div>
+
+    <main class="panel">
+      <div class="legend">
+        <div class="legend-items">
+          <span class="legend-item">
+            <span class="swatch-sample used"></span>
+            Left fill = Used
+          </span>
+          <span class="legend-item">
+            <span class="swatch-sample rem"></span>
+            Right fill = Remaining
+          </span>
+          <span class="legend-item" id="legend-elapsed">
+            <span class="needle-sample"></span>
+            Vertical needle = % Elapsed
+          </span>
+        </div>
+        <span id="layout-note"></span>
+      </div>
+
+      <div id="dashboard-rows" class="rows-list">
+        <div class="skeleton-block">
+          <div class="skeleton-bar" style="width: 100%"></div>
+          <div class="skeleton-bar" style="width: 88%"></div>
+          <div class="skeleton-bar" style="width: 94%"></div>
+        </div>
+      </div>
+    </main>
+
+    <section id="palette-key" class="palette-key">
+      <div class="palette-key-head">
+        <h2>Provider colour pairs (Used vs Remaining)</h2>
+        <span class="palette-key-hint">Each provider uses its own used/remaining pair for quick scanning</span>
+      </div>
+      <div id="swatch-grid" class="swatch-grid"></div>
+    </section>
+
+  </div>
+
+  <script>
+    const STORAGE_KEY = "ration.ui.prefs.v1";
+
+    const SESSION_LABELS = {
+      "weekly": "Weekly",
+      "weekly-opus": "Opus Wkly",
+      "weekly-sonnet": "Sonnet Wkly",
+      "weekly-oauth": "OAuth Wkly",
+      "extra-usage": "Extra Usage",
+      "daily": "Daily",
+      "grok-build": "Build",
+      "grok-chat": "Chat",
+      "grok-tasks": "Tasks",
+      "grok-voice": "Voice",
+    };
+
+    // Curated distinct Used / Remaining pairs per provider
+    const PROVIDER_PALETTES = {
+      claude:     { used: "#E86A33", rem: "#2E7D6B" },
+      codex:      { used: "#6366F1", rem: "#10B981" },
+      kimi:       { used: "#2563EB", rem: "#D97706" },
+      minimax:    { used: "#DB2777", rem: "#0891B2" },
+      gemini:     { used: "#0284C7", rem: "#7C3AED" },
+      grok:       { used: "#EA580C", rem: "#475569" },
+      grokbot:    { used: "#E11D48", rem: "#0D9488" },
+      "grok-bot": { used: "#E11D48", rem: "#0D9488" },
+      "grok bot": { used: "#E11D48", rem: "#0D9488" },
+    };
+
+    const FALLBACK_PAIRS = [
+      { used: "#F97316", rem: "#0F766E" },
+      { used: "#8B5CF6", rem: "#059669" },
+      { used: "#0EA5E9", rem: "#B45309" },
+      { used: "#EC4899", rem: "#1D4ED8" },
+    ];
+
+    function loadPrefs() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return {};
+    }
+
+    function savePrefs() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          layout: state.layout,
+          palette: state.palette,
+          thickness: state.thickness,
+          theme: state.theme,
+        }));
+      } catch (_) {}
+    }
+
+    const saved = loadPrefs();
+    const state = {
+      layout: ["combined", "paired", "hud"].includes(saved.layout) ? saved.layout : "combined",
+      palette: ["dual", "used-cool", "status"].includes(saved.palette) ? saved.palette : "dual",
+      thickness: Number.isFinite(saved.thickness) ? Math.max(10, Math.min(28, saved.thickness)) : 18,
+      theme: saved.theme === "light" ? "light" : "dark",
+      snapshot: null,
+      refreshSeconds: 300,
+      nextRefreshAt: null,
+      loading: false,
+      pinSupported: false,
+      alwaysOnTop: false,
+    };
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function sessionLabel(label) {
+      const key = String(label || "").toLowerCase();
+      return SESSION_LABELS[key] || label;
+    }
+
+    function formatCachedHHMM(cachedAt) {
+      if (!cachedAt) return null;
+      const parts = String(cachedAt).split(":");
+      return parts.length >= 2 ? `${parts[0]}:${parts[1]}` : String(cachedAt);
+    }
+
+    function providerPalette(id, displayName) {
+      const k1 = String(id || "").toLowerCase();
+      const k2 = String(displayName || "").toLowerCase();
+      if (PROVIDER_PALETTES[k1]) return PROVIDER_PALETTES[k1];
+      if (PROVIDER_PALETTES[k2]) return PROVIDER_PALETTES[k2];
+      let hash = 0;
+      for (const ch of (k1 || k2)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+      return FALLBACK_PAIRS[hash % FALLBACK_PAIRS.length];
+    }
+
+    function getBarColours(model, usedPercent) {
+      const p = providerPalette(model.id, model.display_name);
+      if (state.palette === "status") {
+        const used = usedPercent >= 80 ? "#EF4444" : usedPercent >= 50 ? "#F59E0B" : "#22C55E";
+        return { used, rem: "var(--status-rem)" };
+      }
+      if (state.palette === "used-cool") {
+        return { used: p.used, rem: "var(--cool-rem)" };
+      }
+      return p;
+    }
+
+    function barPercentForWindow(win) {
+      if (typeof win.used_dollars === "number" && typeof win.limit_dollars === "number" && win.limit_dollars > 0) {
+        return Math.round((win.used_dollars * 100) / win.limit_dollars);
+      }
+      if (typeof win.used_percent === "number" && Number.isFinite(win.used_percent)) {
+        return Math.round(win.used_percent);
+      }
+      return null;
+    }
+
+    function formatUsage(win) {
+      if (typeof win.used_dollars === "number" && typeof win.limit_dollars === "number" && win.limit_dollars > 0) {
+        return {
+          primary: `$${win.used_dollars.toFixed(2)}`,
+          secondary: `of $${win.limit_dollars.toFixed(2)}`,
+          compact: `$${win.used_dollars.toFixed(2)}`,
+        };
+      }
+      if (typeof win.used_percent === "number" && Number.isFinite(win.used_percent)) {
+        const rem = Math.max(0, Math.min(100, 100 - win.used_percent));
+        return {
+          primary: `${win.used_percent}% used`,
+          secondary: `${rem}% left`,
+          compact: `${win.used_percent}%`,
+        };
+      }
+      return {
+        primary: "Unavailable",
+        secondary: win.source === "unavailable" ? "source unavailable" : "unknown",
+        compact: "—",
+      };
+    }
+
+    function paceChip(barPercent, elapsed) {
+      if (barPercent === null || typeof elapsed !== "number" || !Number.isFinite(elapsed)) {
+        return "";
+      }
+      const delta = Math.round(barPercent - elapsed);
+      if (delta === 0) return `<span class="pace-chip even">on pace</span>`;
+      if (delta > 0) {
+        const cls = delta >= 20 ? "ahead-high" : "ahead";
+        return `<span class="pace-chip ${cls}">+${delta}pp ahead</span>`;
+      }
+      return `<span class="pace-chip behind">${Math.abs(delta)}pp behind</span>`;
+    }
+
+    function renderBar(model, win, barPercent, heightPx, showNeedle) {
+      if (barPercent === null) {
+        return `
+          <div class="bar-track" style="height:${heightPx}px" title="Source unavailable">
+            <div class="bar-unknown"></div>
+          </div>
+        `;
+      }
+      const pct = Math.max(0, Math.min(100, barPercent));
+      const rem = 100 - pct;
+      const colours = getBarColours(model, pct);
+      const seam = pct > 0 && rem > 0 ? `<div class="bar-seam"></div>` : "";
+      const hasElapsed = typeof win.elapsed_percent === "number" && Number.isFinite(win.elapsed_percent);
+      const elapsedClamped = hasElapsed ? Math.max(0, Math.min(100, win.elapsed_percent)) : null;
+      const needle = showNeedle && elapsedClamped !== null
+        ? `<div class="pace-needle" style="left:${elapsedClamped}%" title="Elapsed: ${Math.round(elapsedClamped)}%"></div>`
+        : "";
+
+      return `
+        <div class="bar-track" style="height:${heightPx}px">
+          <div class="bar-fill-wrap">
+            ${pct > 0 ? `<div class="bar-used" style="width:${pct}%; background-color:${colours.used};"></div>` : ""}
+            ${seam}
+            ${rem > 0 ? `<div class="bar-rem" style="width:${rem}%; background-color:${colours.rem};"></div>` : ""}
+          </div>
+          ${needle}
+        </div>
+      `;
+    }
+
+    function renderElapsedBar(win, heightPx) {
+      const h = Math.max(8, Math.round(heightPx * 0.55));
+      if (typeof win.elapsed_percent !== "number" || !Number.isFinite(win.elapsed_percent)) {
+        return `
+          <div class="bar-track" style="height:${h}px">
+            <div class="bar-unknown"></div>
+          </div>
+        `;
+      }
+      const el = Math.max(0, Math.min(100, win.elapsed_percent));
+      return `
+        <div class="elapsed-track" style="height:${h}px" title="Elapsed: ${Math.round(el)}%">
+          <div class="elapsed-fill" style="width:${el}%"></div>
+        </div>
+      `;
+    }
+
+    function renderDashboard() {
+      const container = document.getElementById("dashboard-rows");
+      const snap = state.snapshot;
+      if (!snap) return;
+
+      const models = Array.isArray(snap.models) ? snap.models : [];
+      const isHud = state.layout === "hud";
+      const isPaired = state.layout === "paired";
+      const barH = isHud ? Math.max(10, Math.round(state.thickness * 0.72)) : state.thickness;
+
+      document.getElementById("legend-elapsed").style.display = isPaired ? "none" : "inline-flex";
+      document.getElementById("layout-note").textContent =
+        state.layout === "combined"
+          ? "1 fat bar per window + elapsed pace needle"
+          : state.layout === "paired"
+            ? "Fat Used/Remaining bar + aligned Elapsed bar"
+            : "Compact always-on-top strip view";
+
+      if (models.length === 0) {
+        container.innerHTML = `<div class="empty-state">No providers configured in this snapshot.</div>`;
+        renderSwatches([]);
+        return;
+      }
+
+      let html = "";
+      for (const model of models) {
+        const pal = providerPalette(model.id, model.display_name);
+        const windows = Array.isArray(model.windows) && model.windows.length > 0
+          ? model.windows
+          : [{ label: "quota", used_percent: null, resets_in: null, source: "unavailable", elapsed_percent: null }];
+
+        html += `<div class="provider-block${isHud ? " hud" : ""}">`;
+
+        windows.forEach((win, idx) => {
+          const barPct = barPercentForWindow(win);
+          const usage = formatUsage(win);
+          const hasElapsed = typeof win.elapsed_percent === "number" && Number.isFinite(win.elapsed_percent);
+          const resetText = win.resets_in && win.resets_in !== "reset unknown" && win.resets_in !== "source unavailable"
+            ? win.resets_in
+            : null;
+          const cachedHHMM = formatCachedHHMM(win.cached_at);
+
+          const meta = [];
+          if (hasElapsed) meta.push(`${Math.round(win.elapsed_percent)}% elapsed`);
+          else if (barPct !== null) meta.push("time unknown");
+          if (resetText) meta.push(`${resetText} left`);
+          if (cachedHHMM) meta.push(`cached ${cachedHHMM}`);
+
+          if (isHud) {
+            html += `
+              <div class="win-row hud">
+                <div class="win-id">
+                  ${idx === 0
+                    ? `<span class="provider-dot" style="background:${pal.used}"></span>
+                       <span class="provider-name">${escapeHtml(model.display_name)}</span>`
+                    : `<span class="provider-spacer"></span>`
+                  }
+                  <span class="win-label">${escapeHtml(sessionLabel(win.label))}</span>
+                </div>
+                <div>${renderBar(model, win, barPct, barH, true)}</div>
+                <div class="win-metrics">
+                  <span class="usage-primary">${escapeHtml(usage.compact)}</span>
+                  ${resetText ? `<span class="meta-text">${escapeHtml(resetText)}</span>` : ""}
+                </div>
+              </div>
+            `;
+          } else {
+            html += `
+              <div class="win-row">
+                <div class="win-id">
+                  ${idx === 0
+                    ? `<span class="provider-dot" style="background:${pal.used}"></span>
+                       <span class="provider-name">${escapeHtml(model.display_name)}</span>`
+                    : `<span class="provider-spacer"></span>`
+                  }
+                  <span class="win-label">${escapeHtml(sessionLabel(win.label))}</span>
+                </div>
+                <div class="bar-stack">
+                  ${renderBar(model, win, barPct, barH, !isPaired)}
+                  ${isPaired ? renderElapsedBar(win, barH) : ""}
+                </div>
+                <div class="win-metrics">
+                  <span class="usage-pair">
+                    <span class="usage-primary">${escapeHtml(usage.primary)}</span>
+                    <span class="usage-secondary">${escapeHtml(usage.secondary)}</span>
+                  </span>
+                  ${paceChip(barPct, win.elapsed_percent)}
+                  ${meta.length ? `<span class="meta-text">${escapeHtml(meta.join(" · "))}</span>` : ""}
+                </div>
+              </div>
+            `;
+          }
+        });
+
+        html += `</div>`;
+      }
+
+      container.innerHTML = html;
+      renderSwatches(models);
+      updateStatusPill(snap);
+    }
+
+    function renderSwatches(models) {
+      const section = document.getElementById("palette-key");
+      const show = state.palette === "dual" && models.length > 0;
+      section.style.display = show ? "flex" : "none";
+      if (!show) return;
+
+      const grid = document.getElementById("swatch-grid");
+      grid.innerHTML = models.map((model) => {
+        const p = providerPalette(model.id, model.display_name);
+        return `
+          <div class="swatch-item">
+            <span class="swatch-name">${escapeHtml(model.display_name)}</span>
+            <div class="swatch-bar">
+              <div style="width:45%; background:${p.used}" title="Used: ${p.used}"></div>
+              <div class="swatch-seam"></div>
+              <div style="width:55%; background:${p.rem}" title="Remaining: ${p.rem}"></div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function updateStatusPill(snap) {
+      const dot = document.getElementById("status-dot");
+      const text = document.getElementById("status-text");
+      const hasUnavailable = (snap.models || []).some((m) =>
+        (m.windows || []).some((w) => !w.available)
+      );
+      const hasCached = (snap.models || []).some((m) =>
+        (m.windows || []).some((w) => Boolean(w.cached_at))
+      );
+
+      const rawRefreshed = String(snap.refreshed_at || "—");
+      const alreadyTagged = /\((partial|stale|cached)\)/i.test(rawRefreshed);
+      let suffix = "";
+      let dotCls = "status-dot";
+      if (snap.stale || hasUnavailable || hasCached || alreadyTagged) {
+        dotCls += " partial";
+        if (!alreadyTagged) {
+          suffix = snap.stale ? " (stale)" : " (partial)";
+        }
+      }
+      dot.className = dotCls;
+      text.textContent = `Refreshed ${rawRefreshed}${suffix}`;
+    }
+
+    function applyTheme() {
+      document.documentElement.setAttribute("data-theme", state.theme);
+      document.getElementById("theme-label").textContent = state.theme === "dark" ? "Light" : "Dark";
+    }
+
+    function syncControls() {
+      document.querySelectorAll("[data-layout]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.layout === state.layout);
+      });
+      document.querySelectorAll("[data-palette]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.palette === state.palette);
+      });
+      const slider = document.getElementById("thickness");
+      slider.value = String(state.thickness);
+      document.getElementById("thickness-val").textContent = `${state.thickness}px`;
+      applyTheme();
+    }
+
+    function setLoading(isLoading) {
+      state.loading = isLoading;
+      const btn = document.getElementById("btn-refresh");
+      const label = document.getElementById("refresh-label");
+      btn.disabled = isLoading;
+      label.textContent = isLoading ? "Refreshing..." : "Refresh";
+      if (isLoading && !state.snapshot) {
+        document.getElementById("status-dot").className = "status-dot loading";
+        document.getElementById("status-text").textContent = "Fetching provider quotas...";
+      }
+    }
+
+    function showError(message) {
+      const banner = document.getElementById("error-banner");
+      const text = document.getElementById("error-text");
+      if (message) {
+        text.textContent = message;
+        banner.classList.add("visible");
+        document.getElementById("status-dot").className = "status-dot error";
+        document.getElementById("status-text").textContent = "Server unreachable";
+      } else {
+        banner.classList.remove("visible");
+      }
+    }
+
+    async function fetchSnapshot(forceRefresh = false) {
+      if (state.loading) return;
+      setLoading(true);
+      try {
+        const resp = await fetch(forceRefresh ? "/api/refresh" : "/api/usage", {
+          method: forceRefresh ? "POST" : "GET",
+          cache: "no-store",
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        state.snapshot = data;
+        if (typeof data.refresh_seconds === "number" && data.refresh_seconds > 0) {
+          state.refreshSeconds = data.refresh_seconds;
+        }
+        state.nextRefreshAt = Date.now() + state.refreshSeconds * 1000;
+        showError(null);
+        renderDashboard();
+      } catch (err) {
+        showError(`Could not refresh from local Ration server (${err.message}).`);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function tickCountdown() {
+      const el = document.getElementById("next-refresh");
+      if (!state.nextRefreshAt) return;
+      const remainingSec = Math.max(0, Math.round((state.nextRefreshAt - Date.now()) / 1000));
+      if (remainingSec === 0) {
+        if (!state.loading) fetchSnapshot(false);
+        return;
+      }
+      const mins = Math.floor(remainingSec / 60);
+      const secs = remainingSec % 60;
+      const fmt = mins > 0 ? `${mins}m ${String(secs).padStart(2, "0")}s` : `${secs}s`;
+      el.textContent = `Next check in ${fmt}`;
+    }
+
+    // Bind controls
+    document.querySelectorAll("[data-layout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.layout = btn.dataset.layout;
+        savePrefs();
+        syncControls();
+        renderDashboard();
+      });
+    });
+
+    document.querySelectorAll("[data-palette]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.palette = btn.dataset.palette;
+        savePrefs();
+        syncControls();
+        renderDashboard();
+      });
+    });
+
+    document.getElementById("thickness").addEventListener("input", (e) => {
+      state.thickness = Number(e.target.value);
+      savePrefs();
+      syncControls();
+      renderDashboard();
+    });
+
+    function syncPinButton() {
+      const btn = document.getElementById("btn-pin");
+      const label = document.getElementById("pin-label");
+      btn.style.display = state.pinSupported ? "inline-flex" : "none";
+      btn.classList.toggle("pinned", state.alwaysOnTop);
+      btn.setAttribute("aria-pressed", state.alwaysOnTop ? "true" : "false");
+      label.textContent = state.alwaysOnTop ? "Pinned" : "Pin";
+    }
+
+    async function loadWindowState() {
+      try {
+        const resp = await fetch("/api/window", { cache: "no-store" });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        state.pinSupported = Boolean(data.supported);
+        state.alwaysOnTop = Boolean(data.always_on_top);
+        syncPinButton();
+      } catch (_) {}
+    }
+
+    async function toggleAlwaysOnTop() {
+      if (!state.pinSupported) return;
+      const next = !state.alwaysOnTop;
+      try {
+        const resp = await fetch("/api/always-on-top", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: next }),
+          cache: "no-store",
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        state.pinSupported = Boolean(data.supported);
+        state.alwaysOnTop = Boolean(data.always_on_top);
+        syncPinButton();
+      } catch (_) {}
+    }
+
+    document.getElementById("btn-pin").addEventListener("click", () => toggleAlwaysOnTop());
+
+    document.getElementById("btn-theme").addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      savePrefs();
+      applyTheme();
+    });
+
+    document.getElementById("btn-refresh").addEventListener("click", () => fetchSnapshot(true));
+    document.getElementById("btn-retry").addEventListener("click", () => fetchSnapshot(true));
+
+    document.addEventListener("keydown", (e) => {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = (e.target && e.target.tagName || "").toLowerCase();
+        if (tag !== "input" && tag !== "textarea") {
+          if (e.key === "r") fetchSnapshot(true);
+          if (e.key === "t" && state.pinSupported) toggleAlwaysOnTop();
+        }
+      }
+    });
+
+    syncControls();
+    loadWindowState();
+    fetchSnapshot(false);
+    setInterval(tickCountdown, 1000);
+  </script>
+</body>
+</html>

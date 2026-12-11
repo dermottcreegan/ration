@@ -59,6 +59,26 @@ class DashboardConfigTests(unittest.TestCase):
             [("Kimi K3", "5-hour", 0, "4h 59m"), ("Kimi K3", "weekly", 60, "2d 15h")],
         )
 
+    def test_rejects_invalid_manual_elapsed_percent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "providers.json"
+            for elapsed in (-0.1, 100.1, True, False, "50", float("nan"), float("inf"), -float("inf")):
+                with self.subTest(elapsed=elapsed):
+                    payload = {
+                        "providers": [
+                            {
+                                "id": "manual",
+                                "display_name": "Manual",
+                                "adapter": "manual",
+                                "windows": ["weekly"],
+                                "manual_usage": {"weekly": {"elapsed_percent": elapsed}},
+                            }
+                        ]
+                    }
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        load_dashboard_config(path)
+
     def test_collects_configured_oauth_adapter_with_configured_display_name(self):
         config = DashboardConfig(
             refresh_minutes=5,
@@ -239,6 +259,51 @@ class DashboardConfigTests(unittest.TestCase):
         self.assertEqual(
             [(row.provider, row.label, row.used_percent, row.source) for row in windows],
             [("Gemini", "daily", 28, "gemini_oauth")],
+        )
+
+    def test_grok_and_grokbot_adapters_render_configured_weekly_rows(self):
+        config = DashboardConfig(
+            refresh_minutes=5,
+            providers=(
+                ProviderConfig(
+                    id="grok",
+                    display_name="Grok",
+                    adapter="grok_oauth",
+                    usage_endpoint="https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+                    credential_path=Path("/tmp/grok-auth.json"),
+                    group_id=None,
+                    windows=("weekly",),
+                    manual_usage={},
+                ),
+                ProviderConfig(
+                    id="grokbot",
+                    display_name="GrokBot",
+                    adapter="grokbot_cache",
+                    usage_endpoint=None,
+                    credential_path=Path("/tmp/grokbot-cache"),
+                    group_id=None,
+                    windows=("weekly",),
+                    manual_usage={},
+                ),
+            ),
+        )
+
+        windows = collect_configured_windows(
+            config,
+            grok_collector=lambda _path: [
+                QuotaWindow("Grok", "weekly", 6, "3d 15h", "grok_oauth", elapsed_percent=48.1)
+            ],
+            grokbot_collector=lambda _path: [
+                QuotaWindow("GrokBot", "weekly", 32, "4d 22h", "grokbot_cache", elapsed_percent=29.4)
+            ],
+        )
+
+        self.assertEqual(
+            [(row.provider, row.label, row.used_percent, row.source) for row in windows],
+            [
+                ("Grok", "weekly", 6, "grok_oauth"),
+                ("GrokBot", "weekly", 32, "grokbot_cache"),
+            ],
         )
 
     def test_configured_adapter_isolates_failure_per_provider(self):

@@ -34,3 +34,6 @@ ration = "ration_dashboard.__main__:main"
 
 [tool.setuptools]
 packages = ["ration_dashboard"]
+
+[tool.setuptools.package-data]
+ration_dashboard = ["ui_page.html"]

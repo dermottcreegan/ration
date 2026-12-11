@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +80,14 @@ def load_dashboard_config(path: Path) -> DashboardConfig:
             used_percent = value.get("used_percent")
             if used_percent is not None and (not isinstance(used_percent, int) or not 0 <= used_percent <= 100):
                 raise ValueError("manual used_percent must be an integer from 0 to 100")
+            elapsed_percent = value.get("elapsed_percent")
+            if elapsed_percent is not None and (
+                isinstance(elapsed_percent, bool)
+                or not isinstance(elapsed_percent, (int, float))
+                or not 0 <= elapsed_percent <= 100
+                or not math.isfinite(elapsed_percent)
+            ):
+                raise ValueError("manual elapsed_percent must be a finite number from 0 to 100 or null")
             reset = value.get("resets_in")
             if reset is not None and not isinstance(reset, str):
                 raise ValueError("manual resets_in must be a string or null")
@@ -106,6 +115,7 @@ def configured_manual_windows(provider: ProviderConfig) -> list[QuotaWindow]:
             used_percent=provider.manual_usage.get(label, {}).get("used_percent"),
             resets_in=provider.manual_usage.get(label, {}).get("resets_in"),
             source="manual",
+            elapsed_percent=provider.manual_usage.get(label, {}).get("elapsed_percent"),
         )
         for label in provider.windows
     ]

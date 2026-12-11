@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 import unittest
@@ -27,6 +28,13 @@ from ration_dashboard.providers import (
     fetch_gemini_usage_payload,
     load_gemini_oauth_token,
     gemini_windows_from_payload,
+    collect_grok_windows,
+    fetch_grok_usage_payload,
+    load_grok_oauth_token,
+    grok_windows_from_payload,
+    collect_grokbot_windows,
+    load_grokbot_usage_payload,
+    grokbot_windows_from_payload,
 )
 
 
@@ -892,6 +900,140 @@ class GeminiProviderTests(unittest.TestCase):
             with unittest.mock.patch.object(Path, "home", return_value=Path(directory)):
                 self.assertEqual(load_gemini_oauth_token(missing_path), "antigravity-cli-token")
 
+    def test_falls_back_to_os_keyring_when_file_tokens_are_missing_or_expired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_path = Path(directory) / "missing.json"
+            stale_path = Path(directory) / ".gemini" / "oauth_creds.json"
+            stale_path.parent.mkdir(parents=True)
+            past = (datetime.now(timezone.utc).timestamp() - 3600) * 1000
+            stale_path.write_text(
+                json.dumps(
+                    {
+                        "access_token": "expired-token",
+                        "refresh_token": "stale-rt",
+                        "expiry_date": past,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            future = datetime.fromtimestamp(
+                datetime.now(timezone.utc).timestamp() + 3600, tz=timezone.utc
+            ).isoformat()
+            opener_calls = []
+
+            def opener(request, timeout):
+                opener_calls.append(request)
+                raise AssertionError("should not hit network when keyring token is fresh")
+
+            import unittest.mock
+            with unittest.mock.patch.object(Path, "home", return_value=Path(directory)):
+                token = load_gemini_oauth_token(
+                    missing_path,
+                    opener=opener,
+                    keyring_loader=lambda: {
+                        "token": {"access_token": "fresh-keyring-token", "expiry": future}
+                    },
+                )
+            self.assertEqual(token, "fresh-keyring-token")
+            self.assertEqual(opener_calls, [])
+
+    def test_fetch_resolves_project_via_load_code_assist_on_403(self):
+        requests = []
+
+        def opener(request, timeout):
+            requests.append(request)
+            if request.full_url.endswith("retrieveUserQuota") and request.data == b"{}":
+                raise HTTPError(
+                    request.full_url,
+                    403,
+                    "Forbidden",
+                    {},
+                    BytesIO(b'{"error":{"code":403}}'),
+                )
+            if request.full_url.endswith("loadCodeAssist"):
+                return _Response({"cloudaicompanionProject": "aicode-consumers"})
+            if request.full_url.endswith("retrieveUserQuotaSummary"):
+                return _Response(
+                    {
+                        "groups": [
+                            {
+                                "displayName": "Gemini Models",
+                                "buckets": [
+                                    {
+                                        "bucketId": "gemini-weekly",
+                                        "window": "weekly",
+                                        "remainingFraction": 0.6,
+                                        "resetTime": "2026-12-13T12:00:00Z",
+                                    },
+                                    {
+                                        "bucketId": "gemini-5h",
+                                        "window": "5h",
+                                        "remainingFraction": 0.9,
+                                        "resetTime": "2026-12-10T09:00:00Z",
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                )
+            return _Response({"buckets": [{"modelId": "gemini-3-flash", "remainingFraction": 0.8}]})
+
+        payload = fetch_gemini_usage_payload("keyring-token", opener=opener)
+
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(requests[1].full_url.endswith("loadCodeAssist"))
+        self.assertTrue(requests[2].full_url.endswith("retrieveUserQuotaSummary"))
+        self.assertEqual(json.loads(requests[2].data.decode("utf-8")), {"project": "aicode-consumers"})
+        self.assertEqual(requests[2].get_header("User-agent"), "antigravity/hub/2.38.0")
+        self.assertEqual(payload["groups"][0]["displayName"], "Gemini Models")
+
+    def test_parses_retrieve_user_quota_summary_groups_into_5h_and_weekly(self):
+        now = datetime(2026, 12, 10, 6, 30, tzinfo=timezone.utc).timestamp()
+        windows = gemini_windows_from_payload(
+            {
+                "groups": [
+                    {
+                        "displayName": "Gemini Models",
+                        "buckets": [
+                            {
+                                "bucketId": "gemini-weekly",
+                                "displayName": "Weekly Limit Remaining",
+                                "window": "weekly",
+                                "resetTime": "2026-12-13T18:30:00Z",
+                                "remainingFraction": 0.58,
+                            },
+                            {
+                                "bucketId": "gemini-5h",
+                                "displayName": "Five Hour Limit Remaining",
+                                "window": "5h",
+                                "resetTime": "2026-12-10T09:00:00Z",
+                                "remainingFraction": 0.89,
+                            },
+                        ],
+                    },
+                    {
+                        "displayName": "Claude and GPT models",
+                        "buckets": [
+                            {
+                                "bucketId": "3p-weekly",
+                                "window": "weekly",
+                                "remainingFraction": 1.0,
+                            },
+                        ],
+                    },
+                ]
+            },
+            now_epoch=now,
+        )
+        rows = {w.label: w for w in windows}
+        self.assertEqual(rows["5-hour"].used_percent, 11)
+        self.assertEqual(rows["5-hour"].resets_in, "2h 30m")
+        self.assertAlmostEqual(rows["5-hour"].elapsed_percent, 50.0, places=1)
+        self.assertEqual(rows["weekly"].used_percent, 42)
+        self.assertEqual(rows["weekly"].resets_in, "3d 12h")
+        self.assertAlmostEqual(rows["weekly"].elapsed_percent, 50.0, places=1)
+        self.assertEqual(rows["3p-weekly"].used_percent, 0)
+
 
 
 class GeminiPayloadTests(unittest.TestCase):
@@ -923,6 +1065,35 @@ class GeminiPayloadTests(unittest.TestCase):
         self.assertEqual(rows["pro"].resets_in, "8h 0m")
         self.assertTrue(all(row.source == "gemini_oauth" for row in windows))
 
+    def test_emits_daily_window_for_non_pro_antigravity_model_buckets(self):
+        windows = gemini_windows_from_payload(
+            {
+                "buckets": [
+                    {
+                        "modelId": "claude-opus-5-5-high",
+                        "remainingFraction": 1,
+                        "resetTime": "2026-12-10T09:00:00Z",
+                    },
+                    {
+                        "modelId": "gemini-2.5-flash",
+                        "remainingFraction": 1,
+                        "resetTime": "2026-12-10T09:00:00Z",
+                    },
+                    {
+                        "modelId": "gemini-4-hydrogen-sonar",
+                        "remainingFraction": 0.65,
+                        "resetTime": "2026-12-10T09:00:00Z",
+                    },
+                ]
+            },
+            now_epoch=datetime(2026, 12, 10, 4, 0, tzinfo=timezone.utc).timestamp(),
+        )
+        rows = {window.label: window for window in windows}
+        self.assertIn("daily", rows)
+        self.assertEqual(rows["daily"].used_percent, 35)
+        self.assertEqual(rows["daily"].resets_in, "5h 0m")
+        self.assertEqual(rows["daily"].source, "gemini_oauth")
+
     def test_parses_dict_buckets(self):
         windows = gemini_windows_from_payload(
             {
@@ -946,6 +1117,379 @@ class GeminiPayloadTests(unittest.TestCase):
         )
         self.assertEqual([w.label for w in windows], ["5-hour", "weekly"])
         self.assertEqual([w.used_percent for w in windows], [15, 60])
+
+
+class ProviderTimingTests(unittest.TestCase):
+    def test_claude_uses_known_periods_but_not_an_assumed_billing_month(self):
+        windows = claude_windows_from_payload(
+            {
+                "five_hour": {
+                    "utilization": 20, "resets_at": "1970-01-01T02:30:00Z",
+                },
+                **{
+                    key: {"utilization": 20, "resets_at": "1970-01-04T12:00:00Z"}
+                    for key in (
+                        "seven_day", "seven_day_opus", "seven_day_sonnet",
+                        "seven_day_oauth_apps",
+                    )
+                },
+                "extra_usage": {
+                    "utilization": 20, "resets_at": "1970-02-01T00:00:00Z",
+                },
+            },
+            now_epoch=0,
+        )
+        self.assertEqual([row.elapsed_percent for row in windows[:-1]], [50.0] * 5)
+        self.assertIsNone(windows[-1].elapsed_percent)
+
+    def test_elapsed_progress_clamps_at_both_period_boundaries(self):
+        for now, expected in ((-1, 0), (0, 0), (9_000, 50), (18_000, 100), (18_001, 100)):
+            with self.subTest(now=now):
+                row = claude_windows_from_payload(
+                    {"five_hour": {"utilization": 20, "resets_at": "1970-01-01T05:00:00Z"}},
+                    now_epoch=now,
+                )[0]
+                self.assertEqual(row.elapsed_percent, expected)
+
+    def test_codex_prefers_positive_duration_and_otherwise_uses_weekly_convention(self):
+        for duration in (18_000, None, 0, -1, "18000", float("nan"), float("inf"), True, {}):
+            with self.subTest(duration=duration):
+                row = codex_windows_from_payload(
+                    {"rate_limit": {"primary_window": {
+                        "used_percent": 20,
+                        "reset_at": 1_009_000,
+                        "limit_window_seconds": duration,
+                    }}},
+                    now_epoch=1_000_000,
+                )[0]
+                expected_duration = 18_000 if duration == 18_000 else 604_800
+                self.assertAlmostEqual(
+                    row.elapsed_percent, (1 - 9_000 / expected_duration) * 100
+                )
+
+    def test_missing_or_malformed_reset_timestamps_remain_unknown(self):
+        for reset in (None, "", "not-a-date", {}, True, float("nan"), float("inf"), 10 ** 400):
+            with self.subTest(reset=reset):
+                claude = claude_windows_from_payload(
+                    {"five_hour": {"utilization": 20, "resets_at": reset}}, now_epoch=0
+                )[0]
+                codex = codex_windows_from_payload(
+                    {"rate_limit": {"primary_window": {"used_percent": 20, "reset_at": reset}}},
+                    now_epoch=0,
+                )[0]
+                self.assertIsNone(claude.elapsed_percent)
+                self.assertIsNone(codex.elapsed_percent)
+                self.assertIsNone(claude.resets_in)
+                self.assertIsNone(codex.resets_in)
+
+    def test_kimi_uses_five_hour_and_weekly_periods(self):
+        windows = kimi_windows_from_payload(
+            {
+                "limits": [{
+                    "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                    "detail": {
+                        "limit": "100", "remaining": "80",
+                        "resetTime": "1970-01-01T02:30:00Z",
+                    },
+                }],
+                "usage": {
+                    "limit": "100", "used": "20", "resetTime": "1970-01-04T12:00:00Z",
+                },
+            },
+            now_epoch=0,
+        )
+        self.assertEqual([row.elapsed_percent for row in windows], [50.0, 50.0])
+        missing = kimi_windows_from_payload(
+            {"usage": {"limit": "100", "used": "20"}}, now_epoch=0
+        )[0]
+        self.assertIsNone(missing.elapsed_percent)
+
+    def test_minimax_prefers_actual_duration_in_seconds_milliseconds_or_iso(self):
+        start = 1_800_000_000
+        end = start + 28_800
+        for first, last in (
+            (start, end),
+            (start * 1_000, end * 1_000),
+            (
+                datetime.fromtimestamp(start, timezone.utc).isoformat(),
+                datetime.fromtimestamp(end, timezone.utc).isoformat(),
+            ),
+        ):
+            with self.subTest(start=first):
+                row = minimax_windows_from_payload(
+                    {"model_remains": [{
+                        "model_name": "MiniMax-M3", "usage_percent": 80,
+                        "start_time": first, "end_time": last,
+                    }]},
+                    now_epoch=start + 7_200,
+                )[0]
+                self.assertEqual(row.elapsed_percent, 25)
+                self.assertEqual(row.resets_in, "6h 0m")
+
+    def test_minimax_uses_five_hour_fallback_only_with_a_valid_reset(self):
+        for start in (None, "invalid", float("nan"), float("inf"), 1_009_000, 1_010_000):
+            with self.subTest(start=start):
+                row = minimax_windows_from_payload(
+                    {"model_remains": [{
+                        "model_name": "MiniMax-M3", "usage_percent": 80,
+                        "start_time": start, "end_time": 1_009_000,
+                    }]},
+                    now_epoch=1_000_000,
+                )[0]
+                self.assertEqual(row.elapsed_percent, 50)
+        for end in (None, "invalid", float("nan"), float("inf"), {}):
+            with self.subTest(end=end):
+                row = minimax_windows_from_payload(
+                    {"model_remains": [{
+                        "model_name": "MiniMax-M3", "usage_percent": 80, "end_time": end,
+                    }]},
+                    now_epoch=1_000_000,
+                )[0]
+                self.assertIsNone(row.elapsed_percent)
+                self.assertIsNone(row.resets_in)
+
+    def test_gemini_known_periods_need_timestamps_not_human_countdowns(self):
+        windows = gemini_windows_from_payload(
+            {
+                "five_hour": {"used_percent": 20, "reset_at": 1_009_000},
+                "weekly": {"used_percent": 20, "reset_at": 1_302_400},
+                "daily": {"used_percent": 20, "reset_at": 1_043_200},
+                "pro": {"used_percent": 20, "reset_at": 1_043_200},
+                "flash": {"used_percent": 20, "reset_at": 1_043_200},
+            },
+            now_epoch=1_000_000,
+        )
+        self.assertEqual(
+            [row.elapsed_percent for row in windows], [50, 50, 50, None, None]
+        )
+        for label in ("daily", "24-hour", "5-hour", "weekly"):
+            with self.subTest(label=label):
+                rows = gemini_windows_from_payload(
+                    {"buckets": [{"label": label, "used_percent": 20, "resets_in": "2h"}]},
+                    now_epoch=0,
+                )
+                self.assertTrue(rows)
+                self.assertTrue(all(row.elapsed_percent is None for row in rows))
+                self.assertTrue(all(row.resets_in == "2h" for row in rows))
+
+    def test_gemini_model_aliases_do_not_invent_a_daily_period(self):
+        for model in ("gemini-2.5-pro", "gemini-2.5-flash"):
+            with self.subTest(model=model):
+                rows = gemini_windows_from_payload(
+                    {"buckets": [{
+                        "modelId": model, "used_percent": 20, "reset_at": 1_043_200,
+                    }]},
+                    now_epoch=1_000_000,
+                )
+                self.assertTrue(all(row.elapsed_percent is None for row in rows))
+        for label in ("daily", "24-hour"):
+            with self.subTest(label=label):
+                rows = gemini_windows_from_payload(
+                    {"buckets": [{
+                        "label": label, "used_percent": 20, "reset_at": 1_043_200,
+                    }]},
+                    now_epoch=1_000_000,
+                )
+                self.assertTrue(all(row.elapsed_percent == 50 for row in rows))
+        rows = gemini_windows_from_payload(
+            {"buckets": [{
+                "modelId": "gemini-2.5-pro", "window": "daily",
+                "used_percent": 20, "reset_at": 1_043_200,
+            }]},
+            now_epoch=1_000_000,
+        )
+        self.assertTrue(all(row.elapsed_percent == 50 for row in rows))
+
+
+class GrokProviderTests(unittest.TestCase):
+    def test_reads_nested_oidc_token_without_rewriting_when_fresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth_path = Path(directory) / "auth.json"
+            future = datetime.fromtimestamp(
+                datetime.now(timezone.utc).timestamp() + 3600, tz=timezone.utc
+            ).isoformat().replace("+00:00", "Z")
+            auth_path.write_text(
+                json.dumps(
+                    {
+                        "https://auth.x.ai::client-123": {
+                            "key": "fresh-grok-jwt",
+                            "refresh_token": "rt-1",
+                            "expires_at": future,
+                            "oidc_issuer": "https://auth.x.ai",
+                            "oidc_client_id": "client-123",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            token = load_grok_oauth_token(auth_path)
+            self.assertEqual(token, "fresh-grok-jwt")
+
+    def test_refreshes_expired_grok_oidc_token_and_persists_rotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth_path = Path(directory) / "auth.json"
+            past = datetime.fromtimestamp(
+                datetime.now(timezone.utc).timestamp() - 300, tz=timezone.utc
+            ).isoformat().replace("+00:00", "Z")
+            auth_path.write_text(
+                json.dumps(
+                    {
+                        "https://auth.x.ai::client-123": {
+                            "key": "expired-grok-jwt",
+                            "refresh_token": "old-rt",
+                            "expires_at": past,
+                            "oidc_issuer": "https://auth.x.ai",
+                            "oidc_client_id": "client-123",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            requests = []
+
+            def opener(request, timeout):
+                requests.append(request)
+                return _Response(
+                    {
+                        "access_token": "new-grok-jwt",
+                        "refresh_token": "new-rt",
+                        "expires_in": 3600,
+                    }
+                )
+
+            token = load_grok_oauth_token(auth_path, opener=opener)
+            self.assertEqual(token, "new-grok-jwt")
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0].full_url, "https://auth.x.ai/oauth2/token")
+            persisted = json.loads(auth_path.read_text(encoding="utf-8"))
+            entry = persisted["https://auth.x.ai::client-123"]
+            self.assertEqual(entry["key"], "new-grok-jwt")
+            self.assertEqual(entry["refresh_token"], "new-rt")
+
+    def test_fetch_uses_bearer_header_and_credits_endpoint(self):
+        requests = []
+
+        def opener(request, timeout):
+            requests.append((request, timeout))
+            return _Response({"config": {"creditUsagePercent": 6.0}})
+
+        payload = fetch_grok_usage_payload("secret-grok-token", opener=opener)
+        self.assertEqual(payload["config"]["creditUsagePercent"], 6.0)
+        request, timeout = requests[0]
+        self.assertEqual(
+            request.full_url, "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret-grok-token")
+        self.assertNotIn("secret-grok-token", request.full_url)
+        self.assertEqual(timeout, 15)
+
+    def test_parses_weekly_credits_and_per_product_breakouts(self):
+        now = datetime(2026, 12, 10, 9, 10, 23, tzinfo=timezone.utc).timestamp()
+        windows = grok_windows_from_payload(
+            {
+                "config": {
+                    "currentPeriod": {
+                        "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                        "start": "2026-12-06T21:10:23+00:00",
+                        "end": "2026-12-13T21:10:23+00:00",
+                    },
+                    "creditUsagePercent": 6.4,
+                    "productUsage": [
+                        {"product": "GrokBuild", "usagePercent": 1.0},
+                        {"product": "GrokChat", "usagePercent": 2.0},
+                    ],
+                }
+            },
+            now_epoch=now,
+        )
+        rows = {w.label: w for w in windows}
+        self.assertEqual(rows["weekly"].provider, "Grok")
+        self.assertEqual(rows["weekly"].used_percent, 6)
+        self.assertEqual(rows["weekly"].resets_in, "3d 12h")
+        self.assertAlmostEqual(rows["weekly"].elapsed_percent, 50.0, places=1)
+        self.assertEqual(rows["weekly"].source, "grok_oauth")
+        self.assertEqual(rows["grok-build"].used_percent, 1)
+        self.assertEqual(rows["grok-chat"].used_percent, 2)
+
+
+class GrokBotProviderTests(unittest.TestCase):
+    @staticmethod
+    def _blob_name(key: str) -> str:
+        return base64.b32encode(key.encode("utf-8")).decode("ascii").rstrip("=").lower() + ".blob"
+
+    def test_loads_active_account_weekly_usage_blob_and_normalizes_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            persist = Path(directory) / "sand-client-persistence"
+            persist.mkdir()
+            (persist / self._blob_name("sand.client.slice.client-meta.account-slot")).write_text(
+                json.dumps({"schemaVersion": 1, "value": "github|user_active"}),
+                encoding="utf-8",
+            )
+            reset_ms = int(datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
+            (
+                persist
+                / self._blob_name(
+                    "sand.client.slice.account.github%7Cuser_active.weekly-usage.cache"
+                )
+            ).write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 3,
+                        "value": {
+                            "kind": "present",
+                            "reading": {
+                                "usage": {
+                                    "percentUsed": 32.4,
+                                    "nextResetMs": reset_ms,
+                                }
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (
+                persist
+                / self._blob_name(
+                    "sand.client.slice.account.github%7Cuser_other.weekly-usage.cache"
+                )
+            ).write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 3,
+                        "value": {
+                            "kind": "present",
+                            "reading": {"usage": {"percentUsed": 99.0, "nextResetMs": reset_ms}},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc).timestamp()
+            windows = collect_grokbot_windows(persist, now_epoch=now)
+
+        self.assertEqual(len(windows), 1)
+        self.assertEqual(windows[0].provider, "GrokBot")
+        self.assertEqual(windows[0].label, "weekly")
+        self.assertEqual(windows[0].used_percent, 32)
+        self.assertEqual(windows[0].resets_in, "3d 12h")
+        self.assertAlmostEqual(windows[0].elapsed_percent, 50.0, places=1)
+        self.assertEqual(windows[0].source, "grokbot_cache")
+
+    def test_ignores_cache_from_expired_weekly_period(self):
+        past_ms = int(datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        now = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+        windows = grokbot_windows_from_payload(
+            {
+                "value": {
+                    "kind": "present",
+                    "reading": {"usage": {"percentUsed": 88.0, "nextResetMs": past_ms}},
+                }
+            },
+            now_epoch=now,
+        )
+        self.assertEqual(windows, [])
 
 
 if __name__ == "__main__":

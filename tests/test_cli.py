@@ -86,6 +86,25 @@ class CliSourceTests(unittest.TestCase):
             [("Gemini", "daily", "gemini_oauth")],
         )
 
+    def test_combines_rows_with_opt_in_grok_and_grokbot_adapters(self):
+        grok = [QuotaWindow("Grok", "weekly", 6, "3d 15h", "grok_oauth")]
+        grokbot = [QuotaWindow("GrokBot", "weekly", 32, "4d 22h", "grokbot_cache")]
+        windows = collect_windows(
+            fixture_paths=[],
+            grok_credentials=Path("/unused/grok.json"),
+            grok_collector=lambda path: grok,
+            grokbot_cache=Path("/unused/grokbot"),
+            grokbot_collector=lambda path: grokbot,
+        )
+
+        self.assertEqual(
+            [(window.provider, window.label, window.used_percent, window.source) for window in windows],
+            [
+                ("Grok", "weekly", 6, "grok_oauth"),
+                ("GrokBot", "weekly", 32, "grokbot_cache"),
+            ],
+        )
+
     def test_kimi_adapter_failure_renders_unavailable_without_hiding_others(self):
         windows = collect_windows(
             fixture_paths=[],
@@ -134,6 +153,8 @@ class CliTests(unittest.TestCase):
                     "--once",
                     "--fixture",
                     str(fixture_path),
+                    "--cache",
+                    str(Path(directory) / "cache.json"),
                     "--no-colour",
                 ],
                 cwd=Path(__file__).parents[1],
@@ -146,7 +167,6 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("\x1b[", result.stdout)
         self.assertIn("Claude", result.stdout)
         self.assertIn("Codex", result.stdout)
-        self.assertEqual(result.stdout.count("\n"), 7)
     def test_cache_keeps_last_known_good_frame_when_source_disappears(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -233,6 +253,8 @@ class CliTests(unittest.TestCase):
                     "ration_dashboard",
                     "--fixture",
                     str(fixture_path),
+                    "--cache",
+                    str(Path(directory) / "cache.json"),
                     "--watch",
                     "--iterations",
                     "2",

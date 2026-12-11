@@ -20,6 +20,7 @@ _PERSISTED_FIELDS = (
     "source",
     "used_dollars",
     "limit_dollars",
+    "elapsed_percent",
 )
 
 
@@ -41,10 +42,9 @@ def save_cache(path: Path, refreshed_at: str, windows: list[QuotaWindow]) -> Non
 def load_cache(path: Path) -> tuple[str, list[QuotaWindow]]:
     """Load a previously rendered snapshot without interpreting arbitrary fields.
 
-    Older cache files do not contain the optional ``used_dollars`` /
-    ``limit_dollars`` fields that drive the dollar-format render branch; those
-    windows load with the dataclass defaults (``None``). Runtime fields like
-    ``cached_at`` are never persisted and never loaded \u2014 they are stamped
+    Older cache files may omit optional dollar or elapsed-time metadata; those
+    windows load with ``None`` for the missing values.
+    Runtime fields like ``cached_at`` are never persisted or loaded; they are stamped
     on the fly by the per-key merge in ``refresh_or_cache``.
     """
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -130,6 +130,7 @@ def _merge_windows(
                         used_dollars=cached.used_dollars,
                         limit_dollars=cached.limit_dollars,
                         cached_at=cached_at,
+                        elapsed_percent=cached.elapsed_percent,
                     )
                 )
                 continue
