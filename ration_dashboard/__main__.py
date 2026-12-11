@@ -536,6 +536,10 @@ def run_ui(argv: list[str], stdout: Any = None) -> int:
 
 
 def main() -> int:
+    # Windows pipes and redirects default to a legacy code page that cannot
+    # encode the bar glyphs; console output is already UTF-8.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     # Dispatch subcommand surfaces before the dashboard parser sees argv,
     # so the terminal dashboard's flat-flag interface is untouched.
     if len(sys.argv) > 1 and sys.argv[1] == "query":
