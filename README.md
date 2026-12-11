@@ -9,8 +9,33 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-How much of each subscription you have spent, and when it resets — five
-providers in one fixed-height terminal pane that never scrolls.
+How much of each subscription you have spent, and when it resets — every
+provider in one window you can keep pinned on top, or in one fixed-height
+terminal pane that never scrolls.
+
+## Visual dashboard
+
+![The ration ui window in the Compact HUD layout with Status Traffic colours, showing used bars and elapsed-time needles for seven providers](screenshot-ui.png)
+
+```sh
+# Visual local dashboard (opens in a frameless Edge/Chrome app window)
+ration ui --fixture example-quota.json
+# Or on Windows with your live providers.local.json (add --always-on-top to pin it):
+.\scripts\wmux-ui.cmd
+.\scripts\wmux-ui.cmd --always-on-top
+```
+
+`ration ui` serves a self-contained local dashboard over `127.0.0.1` backed by
+the same collection, cache, and query layers (no extra dependencies, no CDN
+requests, and no credentials sent to the browser). You can switch live between
+**Combined + Needle**, **Stacked Dual Bars**, and **Compact HUD** layouts,
+choose **Provider Dual-Tone** (distinct used + remaining colour pair per
+provider), **Brand + Cool Left**, or **Status Traffic** colour schemes, adjust
+bar height, pin the window **Always on Top** (`--always-on-top` or the **Pin**
+button / `t` key on Windows), and toggle light/dark themes. Pass `--browser` to
+open in a regular tab or `--no-open` to serve headless.
+
+## Terminal view
 
 ![Ration tracking five providers in a terminal pane, with used/remaining bars and reset countdowns](screenshot.png)
 
@@ -46,25 +71,7 @@ ration --fixture example-quota.json --display paired --watch
 
 # Slim line meters: coloured heavy fill, thin grey remaining track
 ration --fixture example-quota.json --display lines --watch
-
-# Visual local dashboard (opens in a frameless Edge/Chrome app window)
-ration ui --fixture example-quota.json
-# Or on Windows with your live providers.local.json (add --always-on-top to pin it):
-.\scripts\wmux-ui.cmd
-.\scripts\wmux-ui.cmd --always-on-top
 ```
-
-`ration ui` serves a self-contained local dashboard over `127.0.0.1` backed by
-the same collection, cache, and query layers (no extra dependencies, no CDN
-requests, and no credentials sent to the browser). You can switch live between
-**Combined + Needle**, **Stacked Dual Bars**, and **Compact HUD** layouts,
-choose **Provider Dual-Tone** (distinct used + remaining colour pair per
-provider), **Brand + Cool Left**, or **Status Traffic** colour schemes, adjust
-bar height, pin the window **Always on Top** (`--always-on-top` or the **Pin**
-button / `t` key on Windows), and toggle light/dark themes. Pass `--browser` to
-open in a regular tab or `--no-open` to serve headless.
-
-![The ration ui window in the Compact HUD layout with Status Traffic colours, showing used bars and elapsed-time needles for seven providers](screenshot-ui.png)
 
 Python callers can pass `display="classic"`, `display="paired"`, or
 `display="lines"` to `render_frame`; omitting it keeps the paired view.
